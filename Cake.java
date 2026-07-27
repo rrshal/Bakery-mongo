@@ -5,7 +5,7 @@ public class Cake extends Sweets implements Serializable {
 
 	private int layers;
 
-	public Cake(String name, int ID, double Price, boolean highSugar, int layers) {
+	public Cake(String name, String ID, double Price, boolean highSugar, int layers) {
 		super(name, ID, Price, highSugar);
 		this.setLayers(layers);
 

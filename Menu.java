@@ -4,9 +4,9 @@ public abstract class Menu implements Serializable {
 
 	private String name;
 	protected double Price;
-	private int ID;
+	private String ID;
 
-	public Menu(String name, int ID, double Price) {
+	public Menu(String name, String ID, double Price) {
 		this.name = name;
 		this.ID = ID;
 		this.Price = Price;
@@ -24,11 +24,11 @@ public abstract class Menu implements Serializable {
 		return " Order: " + name + "\n ID: " + ID + "\n Price: " + calculatePrice() + " SAR ";
 	}
 
-	public int getID() {
+	public String getID() {
 		return ID;
 	}
 
-	public void setID(int ID) {
+	public void setID(String ID) {
 		this.ID = ID;
 	}
 

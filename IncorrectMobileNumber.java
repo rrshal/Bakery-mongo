@@ -1,8 +1,7 @@
 
-public class IncorrectMobileNumber extends Exception{
+public class IncorrectMobileNumber extends Exception {
 
-	public IncorrectMobileNumber (String str) {
+	public IncorrectMobileNumber(String str) {
 		super(str);
 	}
 }
-

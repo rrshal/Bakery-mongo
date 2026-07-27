@@ -1,73 +1,51 @@
 import java.io.*;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
 import javax.swing.JOptionPane;
-import java.sql.*;
 import java.util.*;
+import com.mongodb.client.*;
+import org.bson.Document;
+import org.bson.types.ObjectId;
 
 public class Bakery {
 
-	private Connection connect() throws SQLException {
-		return DBConnection.getConnection();
-	}
-
 	private String bakeryName;
+	private MongoDatabase db;
 
 	public Bakery(String name) {
 		bakeryName = name;
+		db = DBConnection.getConnection();
+
 	}
 
 	public boolean addMenuItem(Menu m) {
-		String insert = "INSERT INTO MenuItem (Name, Price, Size, IsHot, HighSugar, Layers, ItemType) VALUES (?, ?, ?, ?, ?, ?, ?)";
+		MongoCollection<Document> MenuItem = db.getCollection("MenuItem");
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(insert)) {
+		Document document = new Document("Name", m.getName()).append("Price", m.getPrice());
 
-			ps.setString(1, m.getName());
-			ps.setDouble(2, m.getPrice());
-
-			String size = null;
-			Integer isHot = null, highSugar = null, layers = null;
-			int itemType = 0;
-
-			if (m instanceof Coffee) {
-				Coffee co = (Coffee) m;
-				itemType = 4;
-				size = String.valueOf(co.getSize());
-				isHot = co.isHot() ? 1 : 0;
-			} else if (m instanceof Cake) {
-				Cake ca = (Cake) m;
-				itemType = 3;
-				highSugar = ca.isHighSugar() ? 1 : 0;
-				layers = ca.getLayers();
-			} else if (m instanceof Sweets) {
-				Sweets sw = (Sweets) m;
-				itemType = 1;
-				highSugar = sw.isHighSugar() ? 1 : 0;
-			} else if (m instanceof Drinks) {
-				Drinks dr = (Drinks) m;
-				itemType = 2;
-				size = String.valueOf(dr.getSize());
-			}
-
-			ps.setObject(3, size);
-			ps.setObject(4, isHot);
-			ps.setObject(5, highSugar);
-			ps.setObject(6, layers);
-
-			ps.setInt(7, itemType);
-
-			ps.executeUpdate();
-
-			String rowId = "SELECT last_insert_rowid()";
-
-			try (PreparedStatement s = con.prepareStatement(rowId);
-					ResultSet rs = s.executeQuery()) {
-				if (rs.next())
-					m.setID(rs.getInt(1));
-			}
-		} catch (SQLException e) {
-			System.err.println("error adding menu item: " + e.getMessage());
-			return false;
+		if (m instanceof Coffee) {
+			Coffee co = (Coffee) m;
+			document.append("ItemType", 4).append("Size", String.valueOf(co.getSize())).append("IsHot",
+					co.isHot() ? 1 : 0);
+		} else if (m instanceof Cake) {
+			Cake ca = (Cake) m;
+			document.append("ItemType", 3).append("HighSugar", ca.isHighSugar() ? 1 : 0).append("Layers",
+					ca.getLayers());
+		} else if (m instanceof Sweets) {
+			Sweets sw = (Sweets) m;
+			document.append("ItemType", 1).append("HighSugar", sw.isHighSugar() ? 1 : 0);
+		} else if (m instanceof Drinks) {
+			Drinks dr = (Drinks) m;
+			document.append("ItemType", 2).append("Size", String.valueOf(dr.getSize()));
 		}
+
+		MenuItem.insertOne(document);
+
+		String mongoId = document.get("_id").toString();
+		m.setID(mongoId);
+
 		return true;
 	}
 
@@ -79,253 +57,234 @@ public class Bakery {
 			return false;
 		}
 
-		try (Connection con = connect()) {
+		MongoCollection<Document> Customer = db.getCollection("Customer");
 
-			int custId = -1, orderId = -1;
-			// insert customer
-			String insertCust = "INSERT OR IGNORE INTO Customer (Name, MobileNo) VALUES (?, ?)";
-			try (PreparedStatement psCust = con.prepareStatement(insertCust)) {
-				psCust.setString(1, o.getName());
-				psCust.setString(2, o.getMobileNum());
-				psCust.executeUpdate();
-			}
+		Document custquery = new Document("MobileNo", o.getMobileNum());
+		Document custDoc = Customer.find(custquery).first();
 
-			// get customer id
-			String selectCustId = "SELECT Id FROM Customer WHERE MobileNo = ?";
-			try (PreparedStatement psSel = con.prepareStatement(selectCustId)) {
-				psSel.setString(1, o.getMobileNum());
-				try (ResultSet rs = psSel.executeQuery()) {
-					if (rs.next())
-						custId = rs.getInt(1);
-				}
-			}
+		Object custId;
 
-			// insert order
-			String insertOrder = "INSERT INTO CustomerOrder (CustomerId, TotalPrice) VALUES (?, ?)";
-			String rowId = "SELECT last_insert_rowid()";
+		if (custDoc == null) {
+			Document newCustDoc = new Document("Name", o.getName()).append("MobileNo",
+					o.getMobileNum());
 
-			try (PreparedStatement pstOrd = con.prepareStatement(insertOrder)) {
-				pstOrd.setInt(1, custId);
-				pstOrd.setDouble(2, o.totalBill());
-				pstOrd.executeUpdate();
-
-				try (PreparedStatement s = con.prepareStatement(rowId);
-						ResultSet rs = s.executeQuery()) {
-					if (rs.next())
-						orderId = rs.getInt(1);
-				}
-
-				String updateQuantity = "UPDATE CustomerOrderItem SET Quantity = Quantity + 1 WHERE CustomerOrderId = ? AND MenuItemId = ?";
-				String insertOrderItem = "INSERT INTO CustomerOrderItem (CustomerOrderId, MenuItemId, Quantity, Price) VALUES (?, ?, 1, ?)";
-
-				try (PreparedStatement pstUpdate = con.prepareStatement(updateQuantity);
-						PreparedStatement pstInsert = con.prepareStatement(insertOrderItem)) {
-					Node cur = o.headItem;
-
-					while (cur != null) {
-
-						Menu m = cur.getData();
-						pstUpdate.setInt(1, orderId);
-						pstUpdate.setInt(2, m.getID());
-
-						int updatedRows = pstUpdate.executeUpdate();
-
-						if (updatedRows == 0) {
-							pstInsert.setInt(1, orderId);
-							pstInsert.setInt(2, m.getID());
-							pstInsert.setDouble(3, m.calculatePrice());
-							pstInsert.executeUpdate();
-						}
-						cur = cur.getNext();
-					}
-				}
-				return true;
-			}
-		} catch (SQLException e) {
-			System.err.println("error inserting order: " + e.getMessage());
-			return false;
+			Customer.insertOne(newCustDoc);
+			custId = newCustDoc.get("_id");
+		} else {
+			custId = custDoc.get("_id");
 		}
+
+		MongoCollection<Document> CustomerOrder = db.getCollection("CustomerOrder");
+
+		Document orderDoc = new Document("CustomerId", custId).append("TotalPrice",
+				o.totalBill());
+
+		CustomerOrder.insertOne(orderDoc);
+		Object orderId = orderDoc.get("_id");
+
+		MongoCollection<Document> CustomerOrderItem = db.getCollection("CustomerOrderItem");
+		Node cur = o.headItem;
+
+		while (cur != null) {
+			Menu m = cur.getData();
+
+			Document query = new Document("CustomerOrderId", orderId).append("MenuItemId", m.getID());
+			Document existingItem = CustomerOrderItem.find(query).first();
+
+			if (existingItem != null) {
+				int oldQuantity = existingItem.getInteger("Quantity");
+
+				Document item = new Document("_id", existingItem.get("_id"));
+				Document update = new Document("$set", new Document("Quantity", oldQuantity + 1));
+
+				CustomerOrderItem.updateOne(item, update);
+			} else {
+
+				Document itemDoc = new Document("CustomerOrderId", orderId)
+						.append("MenuItemId", m.getID()).append("Quantity", 1)
+						.append("Price", m.calculatePrice());
+
+				CustomerOrderItem.insertOne(itemDoc);
+			}
+			cur = cur.getNext();
+		}
+		return true;
+
 	}
 
 	public Order searchOrder(String mobileNum) {
-		String query = "SELECT o.Id, c.Name, c.MobileNo FROM CustomerOrder o JOIN Customer c ON o.CustomerId = c.Id WHERE c.MobileNo = ?";
+		MongoCollection<Document> Customer = db.getCollection("Customer");
+		Document mobileQuery = new Document("MobileNo", mobileNum);
+		Document custDoc = Customer.find(mobileQuery).first();
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(query)) {
+		if (custDoc == null) {
+			return null;
+		}
 
-			ps.setString(1, mobileNum);
+		Object custId = custDoc.get("_id");
+		String name = custDoc.getString("Name");
+		String mobile = custDoc.getString("MobileNo");
 
-			try (ResultSet rs = ps.executeQuery()) {
+		MongoCollection<Document> CustomerOrder = db.getCollection("CustomerOrder");
+		Document query = new Document("CustomerId", custId);
+		Document orderDoc = CustomerOrder.find(query).first();
 
-				if (rs.next()) {
-					int orderId = rs.getInt("Id");
-					String name = rs.getString("Name");
-					String mobile = rs.getString("MobileNo");
-					Order o = new Order(name, mobile);
+		if (orderDoc == null) {
+			return null;
+		}
 
-					// load items for this ordre
-					String queryItems = "SELECT MenuItemId, Quantity FROM CustomerOrderItem WHERE CustomerOrderId = ?";
+		Object orderId = orderDoc.get("_id");
+		Order o = new Order(name, mobile);
 
-					try (PreparedStatement psItems = con.prepareStatement(queryItems)) {
-						psItems.setInt(1, orderId);
+		MongoCollection<Document> CustomerOrderItem = db.getCollection("CustomerOrderItem");
+		Document itemQuery = new Document("CustomerOrderId", orderId);
 
-						try (ResultSet rsItems = psItems.executeQuery()) {
+		for (Document itemDoc : CustomerOrderItem.find(itemQuery)) {
+			String menuItemId = itemDoc.getString("MenuItemId");
+			int quantity = itemDoc.getInteger("Quantity");
+			Menu foundItem = SearchMenuItem(menuItemId);
 
-							while (rsItems.next()) {
-
-								int itemId = rsItems.getInt("MenuItemId");
-								int quantity = rsItems.getInt("Quantity");
-
-								Menu foundItem = SearchMenuItem(itemId);
-
-								if (foundItem != null) {
-									for (int i = 0; i < quantity; i++) {
-										o.addItem(foundItem);
-									}
-								}
-							}
-						}
-					}
-					return o;
+			if (foundItem != null) {
+				for (int i = 0; i < quantity; i++) {
+					o.addItem(foundItem);
 				}
 			}
-		} catch (SQLException e) {
-			System.err.println("error search order: " + e.getMessage());
 		}
-		return null;
+		return o;
 	}
 
-	public boolean cancelOrder(String mobileNum) { // deletes the order from databsae
-		String deleteOrder = "DELETE FROM CustomerOrder WHERE CustomerId = (SELECT Id FROM Customer WHERE MobileNo = ?)";
+	public boolean cancelOrder(String mobileNum) {
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(deleteOrder)) {
+		MongoCollection<Document> Customer = db.getCollection("Customer");
 
-			ps.setString(1, mobileNum);
-			int rowsDeleted = ps.executeUpdate();
-			return rowsDeleted > 0;
+		Document query = new Document("MobileNo", mobileNum);
+		Document custDoc = Customer.find(query).first();
 
-		} catch (SQLException e) {
-			System.err.println("error removing order: " + e.getMessage());
+		if (custDoc == null) {
 			return false;
 		}
+
+		Object custId = custDoc.get("_id");
+
+		MongoCollection<Document> CustomerOrder = db.getCollection("CustomerOrder");
+		Document orderQuery = new Document("CustomerId", custId);
+		Document orderDoc = CustomerOrder.find(orderQuery).first();
+
+		if (orderDoc == null) {
+			return false;
+		}
+
+		Object orderId = orderDoc.get("_id");
+		MongoCollection<Document> CustomerOrderItem = db.getCollection("CustomerOrderItem");
+
+		Document deleteItemQuery = new Document("CustomerOrderId", orderId);
+		CustomerOrderItem.deleteMany(deleteItemQuery);
+
+		Document deleteOrderQuery = new Document("_id", orderId);
+		CustomerOrder.deleteOne(deleteOrderQuery);
+
+		return true;
 	}
 
-	public Menu SearchMenuItem(int ID) {
-		String query = "SELECT Name, Price, Size, IsHot, HighSugar, Layers, ItemType FROM MenuItem WHERE Id = ?";
+	public Menu SearchMenuItem(String ID) {
+		MongoCollection<Document> MenuItem = db.getCollection("MenuItem");
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(query)) {
+		ObjectId objectId = new ObjectId(ID);
+		Document id = new Document("_id", objectId);
+		Document menuItem = MenuItem.find(id).first();
 
-			ps.setInt(1, ID);
-			try (ResultSet rs = ps.executeQuery()) {
-
-				if (rs.next()) {
-
-					String name = rs.getString("Name");
-					double price = rs.getDouble("Price");
-					int itemType = rs.getInt("ItemType");
-
-					if (itemType == 1) // sweets
-						return new Sweets(name, ID, price, rs.getInt("HighSugar") == 1 ? true : false);
-					else if (itemType == 2) // drinks
-						return new Drinks(name, ID, price, rs.getString("Size").charAt(0));
-					else if (itemType == 3) // cake
-						return new Cake(name, ID, price, rs.getInt("HighSugar") == 1 ? true : false,
-								rs.getInt("Layers"));
-					else if (itemType == 4) // coffee
-						return new Coffee(name, ID, price, rs.getString("Size").charAt(0),
-								rs.getInt("IsHot") == 1 ? true : false);
-				}
-			}
-		} catch (SQLException e) {
-			System.err.println("error search menu item: " + e.getMessage());
+		if (menuItem == null) {
+			return null;
 		}
+
+		String name = menuItem.getString("Name");
+		double price = menuItem.getDouble("Price");
+		int itemType = menuItem.getInteger("ItemType");
+
+		if (itemType == 1) // sweets
+			return new Sweets(name, ID, price, menuItem.getInteger("HighSugar") == 1 ? true : false);
+		else if (itemType == 2) // drinks
+			return new Drinks(name, ID, price, menuItem.getString("Size").charAt(0));
+		else if (itemType == 3) // cake
+			return new Cake(name, ID, price, menuItem.getInteger("HighSugar") == 1 ? true : false,
+					menuItem.getInteger("Layers"));
+		else if (itemType == 4) // coffee
+			return new Coffee(name, ID, price, menuItem.getString("Size").charAt(0),
+					menuItem.getInteger("IsHot") == 1 ? true : false);
+
 		return null;
 	}
 
 	public Drinks[] getAllDrinks() { // returns array of all available drinks from database
-		int count = 0;
-		String queryCount = "SELECT COUNT(*) FROM MenuItem WHERE ItemType = 2 OR ItemType = 4";
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(queryCount);
-				ResultSet rs = ps.executeQuery()) {
+		MongoCollection<Document> MenuItem = db.getCollection("MenuItem");
 
-			if (rs.next())
-				count = rs.getInt(1);
+		Document itemType2 = new Document("ItemType", 2);
+		Document itemType4 = new Document("ItemType", 4);
 
-		} catch (SQLException e) {
-			System.err.println("error counting drinks: " + e.getMessage());
-		}
+		List<Document> list = new ArrayList<>();
+		list.add(itemType2);
+		list.add(itemType4);
 
-		Drinks[] list = new Drinks[count];
+		Document query = new Document("$or", list);
+
+		int count = (int) MenuItem.countDocuments(query);
+
+		Drinks[] drinksList = new Drinks[count];
 		int index = 0;
-		String query = "SELECT Id, Name, Price, Size, IsHot, ItemType FROM MenuItem WHERE ItemType = 2 OR ItemType = 4";
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(query);
-				ResultSet rs = ps.executeQuery()) {
+		for (Document drink : MenuItem.find(query)) {
+			String id = drink.get("_id").toString();
+			String name = drink.getString("Name");
+			double price = drink.getDouble("Price");
+			char size = drink.getString("Size").charAt(0);
+			int itemType = drink.getInteger("ItemType");
 
-			while (rs.next()) {
-
-				int id = rs.getInt("Id");
-				String name = rs.getString("Name");
-				double price = rs.getDouble("Price");
-				char size = rs.getString("Size").charAt(0);
-				int itemType = rs.getInt("ItemType");
-
-				if (itemType == 4)
-					list[index++] = new Coffee(name, id, price, size, rs.getInt("IsHot") == 1 ? true : false);
-				else
-					list[index++] = new Drinks(name, id, price, size);
-
+			if (itemType == 4) {
+				boolean isHot = drink.getInteger("IsHot") == 1;
+				drinksList[index++] = new Coffee(name, id, price, size, isHot);
+			} else {
+				drinksList[index++] = new Drinks(name, id, price, size);
 			}
-		} catch (SQLException e) {
-			System.err.println("error loading drinks: " + e.getMessage());
+
 		}
-		return list;
+
+		return drinksList;
 	}
 
 	public Sweets[] getAllSweets() { // returns array of all available sweets from database
-		int count = 0;
-		String queryCount = "SELECT COUNT(*) FROM MenuItem WHERE ItemType = 1 OR ItemType = 3";
+		MongoCollection<Document> MenuItem = db.getCollection("MenuItem");
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(queryCount);
-				ResultSet rs = ps.executeQuery()) {
+		Document itemType1 = new Document("ItemType", 1);
+		Document itemType3 = new Document("ItemType", 3);
 
-			if (rs.next())
-				count = rs.getInt(1);
+		List<Document> list = new ArrayList<>();
+		list.add(itemType1);
+		list.add(itemType3);
 
-		} catch (SQLException e) {
-			System.err.println("error counting sweets: " + e.getMessage());
-		}
+		Document query = new Document("$or", list);
 
-		Sweets[] list = new Sweets[count];
+		int count = (int) MenuItem.countDocuments(query);
+
+		Sweets[] sweetList = new Sweets[count];
 		int index = 0;
-		String query = "SELECT Id, Name, Price, HighSugar, Layers, ItemType FROM MenuItem WHERE ItemType = 1 OR ItemType = 3";
 
-		try (Connection con = connect();
-				PreparedStatement ps = con.prepareStatement(query);
-				ResultSet rs = ps.executeQuery()) {
+		for (Document sweet : MenuItem.find(query)) {
+			String id = sweet.get("_id").toString();
+			String name = sweet.getString("Name");
+			double price = sweet.getDouble("Price");
+			int highSugar = sweet.getInteger("HighSugar");
+			int itemType = sweet.getInteger("ItemType");
 
-			while (rs.next()) {
-
-				int id = rs.getInt("Id");
-				String name = rs.getString("Name");
-				double price = rs.getDouble("Price");
-				boolean highSugar = rs.getInt("HighSugar") == 1 ? true : false;
-				int itemType = rs.getInt("ItemType");
-
-				if (itemType == 3)
-					list[index++] = new Cake(name, id, price, highSugar, rs.getInt("Layers"));
-				else
-					list[index++] = new Sweets(name, id, price, highSugar);
+			if (itemType == 3) {
+				int layers = sweet.getInteger("Layers");
+				sweetList[index++] = new Cake(name, id, price, highSugar == 1 ? true : false, layers);
+			} else {
+				sweetList[index++] = new Sweets(name, id, price, highSugar == 1 ? true : false);
 			}
-		} catch (SQLException e) {
-			System.err.println("error loading sweets: " + e.getMessage());
+
 		}
-		return list;
+
+		return sweetList;
 	}
 }

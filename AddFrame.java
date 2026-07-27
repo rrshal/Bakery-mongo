@@ -3,7 +3,7 @@ import java.util.InputMismatchException;
 import javax.swing.JOptionPane;
 
 public class AddFrame extends javax.swing.JFrame {
-    int itemID = 0;
+    String itemID = "";
     private Order order; // this holds the reference
 
     public AddFrame(Order order) {
@@ -319,7 +319,7 @@ public class AddFrame extends javax.swing.JFrame {
 
     private void jButton2ActionPerformed(java.awt.event.ActionEvent evt) {// GEN-FIRST:event_jButton2ActionPerformed
         // TODO add your handling code here:
-        itemID = Integer.parseInt(jTextField3.getText());
+        itemID = jTextField3.getText().trim();
 
         if (order.cancelItem(itemID)) {
             JOptionPane.showMessageDialog(this, "Item removed successfully.");
@@ -336,7 +336,8 @@ public class AddFrame extends javax.swing.JFrame {
         // unchecked exception
         try {
 
-            itemID = Integer.parseInt(jTextField3.getText());
+            itemID = jTextField3.getText().trim();
+
             jTextField3.setText("");
 
         } catch (NumberFormatException e) {
@@ -366,20 +367,14 @@ public class AddFrame extends javax.swing.JFrame {
             return;
         }
 
-        int itemId;
-        try {
-            itemId = Integer.parseInt(idText);
-        } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this, "Item ID must be a number.");
-            return;
-        }
+        String itemId = idText.trim();
 
         // Try to find the item in Drinks
         Drinks[] drinks = TestBakery.bakery.getAllDrinks();
         Menu foundItem = null;
 
         for (Drinks d : drinks) {
-            if (d != null && d.getID() == itemId) {
+            if (d != null && d.getID().equals(itemId)) {
                 foundItem = d;
                 break;
             }
@@ -389,7 +384,7 @@ public class AddFrame extends javax.swing.JFrame {
         if (foundItem == null) {
             Sweets[] sweets = TestBakery.bakery.getAllSweets();
             for (Sweets s : sweets) {
-                if (s != null && s.getID() == itemId) {
+                if (s != null && s.getID().equals(itemId)) {
                     foundItem = s;
                     break;
                 }

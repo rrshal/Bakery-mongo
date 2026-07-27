@@ -7,7 +7,7 @@ import javax.swing.JOptionPane;
 
 public class CustomerFrame extends javax.swing.JFrame {
     String mobile;
-    int itemID;
+    String itemID;
     String name;
     Order order;
 

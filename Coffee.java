@@ -4,7 +4,7 @@ public class Coffee extends Drinks implements Serializable {
 
 	private boolean isHot;
 
-	public Coffee(String name, int ID, double Price, char size, boolean isHot) {
+	public Coffee(String name, String ID, double Price, char size, boolean isHot) {
 
 		super(name, ID, Price, size);
 		this.setHot(isHot);
